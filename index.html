@@ -480,6 +480,12 @@ Deck.prototype.card = function (mode, lv, type) {
   this.lastType = BY_ID.ko[id].type;
   return id;
 };
+// Partner half for a standalone truth/dare turn: prefer an unplayed card of that type from the bag.
+Deck.prototype.partner = function (mode, level, type) {
+  var key = "c" + mode + level, bag = this.bags[key], i;
+  if (bag) for (i = bag.length - 1; i >= 0; i--) if (BY_ID.ko[bag[i]].type === type) return bag.splice(i, 1)[0];
+  return pickOne((POOL[key] || []).filter(function (id) { return BY_ID.ko[id].type === type; }));
+};
 Deck.prototype.penalty = function (mode, lv) {
   var l = this.levelFor("p", mode, lv);
   var fav = this.token("fav" + mode + lv, function () { var a = []; for (var i = 0; i < 20; i++) a.push(i < FAV[lv]); return a; });
@@ -545,7 +551,13 @@ function keepAwake() {
 function pushEntry(id) {
   var last = entry(), n = S.players.length || 1;
   S.history = S.history.slice(0, S.pos + 1);
-  S.history.push({ id: id, who: last ? (last.who + 1) % n : 0, choice: "", open: false, voted: false, pair: null, spun: "", angle: 0 });
+  // Every regular Truth/Dare turn is a fresh Truth vs Dare choice. A standalone truth or dare card
+  // is paired with an unplayed card of the other kind, so the next player always gets to choose.
+  var c = BY_ID.ko[id], truthId = null, dareId = null;
+  if (c.type === "choice") { truthId = id; dareId = id; }
+  else if (c.type === "truth") { truthId = id; dareId = deck.partner(c.mode, c.level, "dare"); }
+  else if (c.type === "dare") { dareId = id; truthId = deck.partner(c.mode, c.level, "truth"); }
+  S.history.push({ id: id, who: last ? (last.who + 1) % n : 0, choice: "", open: false, voted: false, pair: null, spun: "", angle: 0, truthId: truthId, dareId: dareId });
   S.pos = S.history.length - 1;
   S.pen = null;
 }
@@ -657,21 +669,22 @@ function renderHome() {
   }).join("");
   $("resume").hidden = !S.history.length;
 }
+function isChoiceTurn(e) { return !!(e && e.truthId && e.dareId); }
 function renderCard(anim) {
-  var c = card();
+  var c = card(), kind = isChoiceTurn(entry()) ? "choice" : c.type;
   $("turn").innerHTML = t().turn(esc(active()));
-  $("cardslot").innerHTML = '<article class="card ' + (anim || "") + '" id="card" data-type="' + c.type + '">' +
-    '<div class="face rear back"></div><div class="face front"><div class="corner">' + icon(c.type) + "<span>" + t()[c.type] + "</span></div>" +
+  $("cardslot").innerHTML = '<article class="card ' + (anim || "") + '" id="card" data-type="' + kind + '">' +
+    '<div class="face rear back"></div><div class="face front"><div class="corner">' + icon(kind) + "<span>" + t()[kind] + "</span></div>" +
     '<div class="body" id="body"></div></div></article>';
   renderBody();
 }
 function button(act, label, extra) { return '<button class="act" data-act="' + act + '" ' + (extra || "") + ">" + label + "</button>"; }
 function renderBody() {
   var c = card(), e = entry(), L = t(), h = "";
-  if (c.type === "choice") {
+  if (isChoiceTurn(e)) {
     h = !e.choice
-      ? '<div class="halves"><button class="half t" data-act="choose" data-v="truth">' + icon("truth") + L.truth + '</button><button class="half d" data-act="choose" data-v="dare">' + icon("dare") + L.dare + '</button></div><p class="sub">' + L.stake + "</p>"
-      : '<p class="kick">' + L[e.choice] + "</p>" + say(e.choice === "truth" ? c.truthText : c.dareText, "pop") + '<p class="sub">' + L.fail + "</p>";
+      ? '<div class="halves"><button class="half t" data-testid="btn-truth" data-act="choose" data-v="truth">' + icon("truth") + L.truth + '</button><button class="half d" data-testid="btn-dare" data-act="choose" data-v="dare">' + icon("dare") + L.dare + '</button></div><p class="sub">' + L.stake + "</p>"
+      : '<p class="kick">' + L[e.choice] + "</p>" + say(e.choice === "truth" ? BY_ID[S.lang][e.truthId].truthText || BY_ID[S.lang][e.truthId].text : BY_ID[S.lang][e.dareId].dareText || BY_ID[S.lang][e.dareId].text, "pop") + '<p class="sub">' + L.fail + "</p>";
   } else if (c.type === "hotseat") {
     h = say(c.text) + '<div class="ring" id="ring"><svg viewBox="0 0 104 104"><circle cx="52" cy="52" r="46"/><circle class="run" cx="52" cy="52" r="46"/></svg><b id="secs">15</b></div>' + button("timer", L.timer, 'id="timer"');
   } else if (c.type === "vote") {
